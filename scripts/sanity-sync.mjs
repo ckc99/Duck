@@ -14,7 +14,9 @@
   Image markers are rewritten with srcset/sizes for the slot they sit in.
   The journey video keeps its file on data-video-src (desktop autoplay is
   applied in main.js; phones keep the poster until a tap). cms:fonts rebuilds
-  the Google Fonts URL from the characters on the page.
+  the Google Fonts URL from the characters on the page. cms:jsonld rebuilds
+  the shared Organization, Product and LocalBusiness nodes on every run, and
+  fills FAQ answers from the same Sanity FAQ the page shows.
 
   Local use:
       node scripts/sanity-sync.mjs                   # fetch from Sanity
@@ -29,6 +31,119 @@ const DATASET = 'production';
 const API_VERSION = '2026-11-06';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_URL = 'https://kampar-free-range-duck.com';
+const ORG_ID = `${SITE_URL}/#organization`;
+const PRODUCT_ID = `${SITE_URL}/products.html#whole-duck`;
+// Set in main() so jsonld knows which page is being rewritten.
+let currentHtmlFile = '';
+
+const city = (name) => ({ '@type': 'City', name });
+
+// Descriptions follow the owner's wording: free-range, pond-reared duck that
+// swims on a large pond in Kampar, for roast-duck restaurants and wholesalers.
+// Do not describe the duck as frozen or chilled here.
+const ORG_DESCRIPTION = '金宝山水鸭是霹雳金宝的放养鸭（走地鸭）养殖场，由 Agri Agrobusiness Sdn. Bhd. 经营。鸭子在大水塘自由游水，养殖50天以上，为金宝、怡保、巴生和吉隆坡的烧腊店、酒楼与批发商供应烧鸭用鸭。Free-range, pond-reared duck farm in Kampar, Perak, Malaysia, run by Agri Agrobusiness Sdn. Bhd. Ducks swim freely across a large pond and are raised 50+ days. Whole duck for roast duck, supplied to Chinese restaurants and wholesalers in Kampar, Ipoh, Klang and Kuala Lumpur.';
+const PRODUCT_DESCRIPTION = '整鸭每只约1.8–3.3公斤，整只出售。金宝放养鸭（走地鸭）在大水塘自由游水，养殖50天以上，供应烧腊店、烧鸭餐厅、酒楼与批发商做烧鸭。Whole pond-reared free-range duck, about 1.8–3.3 kg, sold whole. Raised in Kampar, where the ducks swim freely across a large pond, for roast duck at Chinese restaurants and for wholesalers.';
+
+// One node per real place. areaServed is taken from the supplier page copy.
+// ipoh.html and klang.html are not published, so url stays the live homepage
+// (where these addresses are shown). @id is the stable id those pages will use.
+const LOCATION_COPY = {
+  Ipoh: {
+    id: `${SITE_URL}/ipoh.html#location`,
+    name: '金宝山水鸭 怡保 Kampar Free Range Duck – Ipoh',
+    description: '怡保 Bercham 据点，配送怡保市区、近打（Kinta）与万里望（Menglembu）的烧腊店与中餐厅。供应金宝放养鸭（走地鸭），鸭子在金宝大水塘自由游水。Ipoh base in Bercham for roast-duck and Chinese restaurants in Ipoh, Kinta and Menglembu. The ducks are pond-reared in Kampar and swim freely across a large pond.',
+    areaServed: [
+      city('Ipoh'),
+      { '@type': 'AdministrativeArea', name: 'Kinta' },
+      city('Menglembu'),
+    ],
+  },
+  Klang: {
+    id: `${SITE_URL}/klang.html#location`,
+    name: '金宝山水鸭 巴生 Kampar Free Range Duck – Klang',
+    description: '巴生据点，为吉隆坡、巴生、八打灵再也与梳邦再也的烧腊店、中餐厅与批发客户配送金宝放养鸭。鸭子在金宝大水塘自由游水。Klang base supplying pond-reared free-range duck — ducks swim freely across a large pond in Kampar — to roast-duck restaurants and wholesalers in Klang, Kuala Lumpur, Petaling Jaya and Subang Jaya.',
+    areaServed: [city('Klang'), city('Kuala Lumpur'), city('Petaling Jaya'), city('Subang Jaya')],
+  },
+};
+
+function parsePostalAddress(address) {
+  const m = String(address || '').trim().match(/^(.*),\s*(\d{5})\s+([^,]+),\s*([^.,]+)\.?$/);
+  if (!m) return null;
+  return {
+    '@type': 'PostalAddress',
+    streetAddress: m[1].trim(),
+    addressLocality: m[3].trim(),
+    postalCode: m[2],
+    addressRegion: m[4].trim(),
+    addressCountry: 'MY',
+  };
+}
+
+function phoneOf(settings) {
+  const n = String(settings.whatsappNumber || '').replace(/^\+/, '');
+  return n ? `+${n}` : undefined;
+}
+
+function buildOrganization(settings, foundingDate) {
+  const sameAs = [settings.facebookUrl, settings.instagramUrl].filter(Boolean);
+  return {
+    '@type': 'Organization',
+    '@id': ORG_ID,
+    name: '金宝山水鸭',
+    alternateName: ['Kampar Free Range Duck', '金宝山水鸭 Kampar Free Range Duck'],
+    legalName: settings.companyName || 'Agri Agrobusiness Sdn. Bhd.',
+    url: `${SITE_URL}/`,
+    logo: `${SITE_URL}/assets/duck-logo.webp`,
+    image: `${SITE_URL}/assets/OGtag.webp`,
+    foundingDate: String(foundingDate || '2016'),
+    telephone: phoneOf(settings),
+    email: settings.email || undefined,
+    sameAs: sameAs.length ? sameAs : undefined,
+    description: ORG_DESCRIPTION,
+    knowsAbout: ['烧鸭用鸭', '放养鸭', '走地鸭', '鸭子批发', 'pond-reared duck', 'whole duck', 'duck supplier', 'roast duck'],
+    areaServed: ['Kampar', 'Ipoh', 'Klang', 'Kuala Lumpur', 'Petaling Jaya', 'Subang Jaya'].map(city),
+    makesOffer: { '@type': 'Offer', itemOffered: { '@id': PRODUCT_ID } },
+  };
+}
+
+function buildProduct() {
+  return {
+    '@type': 'Product',
+    '@id': PRODUCT_ID,
+    name: '放养整鸭 Whole pond-reared free-range duck',
+    description: PRODUCT_DESCRIPTION,
+    category: 'Whole duck',
+    brand: { '@id': ORG_ID },
+    url: PRODUCT_ID,
+  };
+}
+
+function buildLocations(settings) {
+  const out = [];
+  for (const loc of settings.locations || []) {
+    const meta = LOCATION_COPY[loc.nameEn];
+    const address = parsePostalAddress(loc.address);
+    if (!meta || !address) continue;
+    out.push({
+      '@type': 'LocalBusiness',
+      '@id': meta.id,
+      name: meta.name,
+      description: meta.description,
+      url: `${SITE_URL}/`,
+      image: `${SITE_URL}/assets/OGtag.webp`,
+      telephone: phoneOf(settings),
+      email: settings.email || undefined,
+      parentOrganization: { '@id': ORG_ID },
+      address,
+      areaServed: meta.areaServed,
+    });
+  }
+  return out;
+}
+
+function nodeTypes(n) {
+  return [].concat(n && n['@type'] || []);
+}
 
 const QUERY = `{
   "settings": *[_id == "siteSettings"][0]{
@@ -595,21 +710,52 @@ function genericRenderers(d, LISTS, CUSTOM_PT) {
       if (!m) return null;
       let data; try { data = JSON.parse(m[1]); } catch { return null; }
       const faq = faqKey ? val(faqKey) : null;
-      const walk = (n) => {
-        if (Array.isArray(n)) return n.forEach(walk);
-        if (!n || typeof n !== 'object') return;
-        if ('telephone' in n && s.whatsappNumber) n.telephone = '+' + s.whatsappNumber;
-        if ('email' in n && s.email) n.email = s.email;
-        if (Array.isArray(n.sameAs)) n.sameAs = n.sameAs.map((u) =>
-          /instagram\.com/.test(u) && s.instagramUrl ? s.instagramUrl : /facebook\.com/.test(u) && s.facebookUrl ? s.facebookUrl : u);
-        if (n['@type'] === 'FAQPage' && Array.isArray(faq)) n.mainEntity = faq.map((q) => ({
+      const nodes = Array.isArray(data['@graph']) ? data['@graph'] : [data];
+      const hadLocation = nodes.some((n) => nodeTypes(n).includes('LocalBusiness'));
+      const rest = [];
+      for (const n of nodes) {
+        if (!n || typeof n !== 'object') continue;
+        const types = nodeTypes(n);
+        // Rebuilt below so every page shares one Organization, one Product,
+        // and one LocalBusiness @id per place.
+        if (types.includes('Organization') || types.includes('LocalBusiness') || types.includes('Product')) continue;
+        if (types.includes('FAQPage') && Array.isArray(faq)) n.mainEntity = faq.map((q) => ({
           '@type': 'Question', name: ptPlain(q.qZh) + ptPlain(q.qEn),
           acceptedAnswer: { '@type': 'Answer', text: ptPlain(q.aZh) + ptPlain(q.aEn) },
         }));
-        Object.values(n).forEach(walk);
+        // isPartOf expects a CreativeWork. These pages had pointed it at the
+        // Organization, which the schema.org validator rejects. publisher is the
+        // property that links a page to the organization.
+        if (n.isPartOf && n.isPartOf['@id'] === ORG_ID) {
+          delete n.isPartOf;
+          if (!n.publisher) n.publisher = { '@id': ORG_ID };
+        }
+        rest.push(n);
+      }
+      const locations = buildLocations(s);
+      // Full address nodes live on the homepage only. Other pages that already
+      // named these places keep a reference to the same @id.
+      const locationNodes = currentHtmlFile === 'index.html'
+        ? locations
+        : (hadLocation ? locations.map((loc) => ({ '@id': loc['@id'] })) : []);
+      const graph = [
+        buildOrganization(s, (d.home || {}).sinceYear),
+        buildProduct(),
+        ...locationNodes,
+        ...rest,
+      ];
+      const patchContact = (n) => {
+        if (Array.isArray(n)) return n.forEach(patchContact);
+        if (!n || typeof n !== 'object') return;
+        if ('telephone' in n && s.whatsappNumber) n.telephone = phoneOf(s);
+        if ('email' in n && s.email) n.email = s.email;
+        if (Array.isArray(n.sameAs)) n.sameAs = n.sameAs.map((u) =>
+          /instagram\.com/.test(u) && s.instagramUrl ? s.instagramUrl : /facebook\.com/.test(u) && s.facebookUrl ? s.facebookUrl : u);
+        Object.values(n).forEach(patchContact);
       };
-      walk(data);
-      return `<script type="application/ld+json">\n${JSON.stringify(data, null, 2).replace(/</g, '\\u003c')}\n</script>`;
+      graph.forEach(patchContact);
+      const out = { '@context': 'https://schema.org', '@graph': graph };
+      return `<script type="application/ld+json">\n${JSON.stringify(out, null, 2).replace(/</g, '\\u003c')}\n</script>`;
     },
   };
 }
@@ -621,6 +767,7 @@ async function main() {
   const files = (await readdir(ROOT)).filter((f) => f.endsWith('.html'));
   let changed = 0;
   for (const file of files) {
+    currentHtmlFile = file;
     const p = path.join(ROOT, file);
     const before = await readFile(p, 'utf8');
     let after = before.replace(MARKER, (all, name, opts, inner) => {
