@@ -242,3 +242,131 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (slides.length > 1) startAutoplay();
 });
+
+// Desktop keeps the journey video autoplaying. Below 768px the file stays
+// off the network until someone taps the poster.
+(function setupJourneyVideo() {
+  const video = document.querySelector('.journey-video video');
+  if (!video) return;
+  const src = video.getAttribute('data-video-src');
+  if (!src) return;
+
+  const play = () => {
+    if (!video.getAttribute('src')) video.src = src;
+    video.muted = true;
+    const attempt = video.play();
+    if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
+  };
+
+  if (window.matchMedia('(min-width: 768px)').matches) {
+    video.autoplay = true;
+    play();
+    return;
+  }
+
+  video.preload = 'none';
+  video.tabIndex = 0;
+  video.setAttribute('role', 'button');
+  if (!video.getAttribute('aria-label')) video.setAttribute('aria-label', '播放影片');
+  const start = () => {
+    video.removeAttribute('role');
+    play();
+  };
+  video.addEventListener('click', start, { once: true });
+  video.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    start();
+  });
+})();
+
+// Termly stays off the first paint. Analytics loads only after the page has
+// loaded and Termly says analytics or performance cookies are allowed.
+(function setupConsentAndAnalytics() {
+  const TERMLY = 'https://app.termly.io/resource-blocker/5fd48f58-a974-4d3a-a889-28d9e87449be?autoBlock=on';
+  const GA_ID = 'G-L8LL1X6E76';
+  let termlyStarted = false;
+  let gaStarted = false;
+
+  window.dataLayer = window.dataLayer || [];
+  if (typeof window.gtag !== 'function') {
+    window.gtag = function gtag() { window.dataLayer.push(arguments); };
+  }
+
+  function analyticsAllowed(detail) {
+    if (!detail) return false;
+    const categories = Array.isArray(detail) ? detail
+      : Array.isArray(detail.categories) ? detail.categories
+      : null;
+    if (categories) return categories.includes('analytics') || categories.includes('performance');
+    return typeof detail === 'object' && (detail.analytics === true || detail.performance === true);
+  }
+
+  function startAnalytics() {
+    if (gaStarted) return;
+    if (document.readyState !== 'complete') {
+      window.addEventListener('load', startAnalytics, { once: true });
+      return;
+    }
+    gaStarted = true;
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_ID;
+    document.head.appendChild(s);
+    window.gtag('js', new Date());
+    window.gtag('config', GA_ID);
+  }
+
+  function embedsAllowed(detail) {
+    if (!detail) return false;
+    const categories = Array.isArray(detail) ? detail
+      : Array.isArray(detail.categories) ? detail.categories
+      : null;
+    if (categories) return categories.includes('social_networking') || categories.includes('unclassified');
+    return typeof detail === 'object' && (detail.social_networking === true || detail.unclassified === true);
+  }
+
+  function releaseEmbeds(detail) {
+    if (!embedsAllowed(detail)) return;
+    document.querySelectorAll('iframe[data-src]').forEach((frame) => {
+      const next = frame.getAttribute('data-src');
+      if (next && frame.getAttribute('src') !== next) frame.setAttribute('src', next);
+    });
+  }
+
+  function readConsent() {
+    try {
+      if (!window.Termly || typeof window.Termly.getConsentState !== 'function') return;
+      const state = window.Termly.getConsentState();
+      if (analyticsAllowed(state)) startAnalytics();
+      releaseEmbeds(state);
+    } catch (err) { /* consent API not ready yet */ }
+  }
+
+  document.addEventListener('termlyConsent', (event) => {
+    if (analyticsAllowed(event.detail)) startAnalytics();
+    releaseEmbeds(event.detail);
+    readConsent();
+  });
+
+  function loadTermly() {
+    if (termlyStarted) return;
+    termlyStarted = true;
+    const s = document.createElement('script');
+    s.src = TERMLY;
+    s.async = true;
+    s.onload = () => {
+      readConsent();
+      setTimeout(readConsent, 800);
+    };
+    document.head.appendChild(s);
+  }
+
+  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => {
+    window.addEventListener(ev, loadTermly, { once: true, passive: true });
+  });
+  window.addEventListener('load', () => {
+    if ('requestIdleCallback' in window) requestIdleCallback(loadTermly, { timeout: 2000 });
+    else setTimeout(loadTermly, 1200);
+  });
+})();

@@ -11,6 +11,11 @@
   Anything outside the markers is never touched. Run by
   .github/workflows/sanity-sync.yml whenever content is published in Sanity.
 
+  Image markers are rewritten with srcset/sizes for the slot they sit in.
+  The journey video keeps its file on data-video-src (desktop autoplay is
+  applied in main.js; phones keep the poster until a tap). cms:fonts rebuilds
+  the Google Fonts URL from the characters on the page.
+
   Local use:
       node scripts/sanity-sync.mjs                   # fetch from Sanity
       node scripts/sanity-sync.mjs --data file.json  # use saved JSON (testing)
@@ -46,12 +51,102 @@ const QUERY = `{
 // ---------- helpers ----------
 const esc = (s = '') =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const imgUrl = (img, w = 1600) => `${img.url}?w=${w}&fit=max&auto=format`;
-const dims = (img) => (img.w ? ` width="${img.w}" height="${img.h}"` : '');
 const waLink = (number, text) =>
   `https://wa.me/${encodeURIComponent(number)}${text ? `?text=${encodeURIComponent(text).replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%2F/g, '/').replace(/'/g, '%27')}` : ''}`;
 const slugToKey = (slug) => slug.replace(/-/g, '_');
 const OUT_OF_STOCK = '暂时缺货<span class="en">Out of stock</span>';
+
+// Display slots for Sanity images. Sync rewrites src/srcset/sizes from these
+// so a published photo stays responsive instead of snapping back to w=1600.
+const PRESETS = {
+  hero: {
+    sizes: '(max-width: 860px) min(50vw, 300px), min(30vw, 420px)',
+    widths: [240, 360, 480, 720, 960, 1152],
+    fallback: 480,
+    priority: true,
+  },
+  banner: {
+    sizes: '100vw',
+    widths: [480, 800, 1200, 1600],
+    fallback: 800,
+    priority: true,
+  },
+  slide: {
+    sizes: '100vw',
+    widths: [480, 800, 1200, 1600],
+    fallback: 800,
+    priority: false,
+  },
+  content: {
+    sizes: '(max-width: 860px) calc(100vw - 3rem), 520px',
+    widths: [400, 640, 800],
+    fallback: 640,
+    priority: false,
+  },
+  product: {
+    sizes: '(max-width: 860px) calc(100vw - 3rem), 480px',
+    widths: [400, 640, 800, 1200],
+    fallback: 640,
+    priority: true,
+  },
+  part: {
+    sizes: '(max-width: 520px) 360px, (max-width: 860px) 45vw, 280px',
+    widths: [320, 480, 640, 800],
+    fallback: 480,
+    priority: false,
+  },
+  duckie: {
+    sizes: '(max-width: 860px) 52px, 72px',
+    widths: [96, 144, 225],
+    fallback: 144,
+    priority: false,
+  },
+};
+
+function cdnUrl(url, w) {
+  return `${url}?w=${w}&fit=max&auto=format`;
+}
+
+function widthsFor(preset, intrinsic) {
+  if (!intrinsic) return preset.widths.slice();
+  const under = preset.widths.filter((w) => w <= intrinsic);
+  if (!under.length) return [intrinsic];
+  const next = preset.widths.find((w) => w > intrinsic);
+  if (next && intrinsic < next && intrinsic - under[under.length - 1] > 40) under.push(intrinsic);
+  return under;
+}
+
+function fallbackWidth(widths, preferred) {
+  const under = widths.filter((w) => w <= preferred);
+  return under.length ? under[under.length - 1] : widths[0];
+}
+
+function srcsetFor(url, widths) {
+  return widths.map((w) => `${cdnUrl(url, w)} ${w}w`).join(', ');
+}
+
+function responsiveImg({ className, asset, alt, preset, priority }) {
+  const p = { ...PRESETS[preset], ...(priority === undefined ? {} : { priority }) };
+  const widths = widthsFor(p, asset.w);
+  const fb = fallbackWidth(widths, p.fallback);
+  const attrs = [];
+  if (className) attrs.push(`class="${className}"`);
+  attrs.push(
+    `src="${esc(cdnUrl(asset.url, fb))}"`,
+    `srcset="${esc(srcsetFor(asset.url, widths))}"`,
+    `sizes="${esc(p.sizes)}"`,
+    `alt="${esc(alt || '')}"`,
+  );
+  attrs.push(p.priority ? 'fetchpriority="high"' : 'loading="lazy"');
+  if (asset.w) attrs.push(`width="${asset.w}" height="${asset.h}"`);
+  return `<img ${attrs.join(' ')}>`;
+}
+
+function renderPreload(asset, preset) {
+  const widths = widthsFor(preset, asset.w);
+  const fb = fallbackWidth(widths, preset.fallback);
+  return `<link rel="preload" as="image" href="${esc(cdnUrl(asset.url, fb))}" imagesrcset="${esc(srcsetFor(asset.url, widths))}" imagesizes="${esc(preset.sizes)}" fetchpriority="high">`;
+}
 
 async function loadData() {
   const i = process.argv.indexOf('--data');
@@ -101,7 +196,7 @@ function renderers(d) {
       const imgs = feature.images?.length ? feature.images : [];
       const slides = imgs.length
         ? imgs.map((img, i) => `          <div class="slide${i === 0 ? ' is-active' : ' slide--inset'}" data-slide="${i}">
-            <img class="slide-bg" src="${esc(imgUrl(img))}" alt="${esc(img.alt || feature.nameZh)}"${i === 0 ? ' fetchpriority="high"' : ' loading="lazy"'}${dims(img)}>
+            ${responsiveImg({ className: 'slide-bg', asset: img, alt: img.alt || feature.nameZh, preset: 'product', priority: i === 0 })}
           </div>`).join('\n')
         : `          <div class="slide is-active" data-slide="0">
             <img class="slide-bg" src="assets/duck-logo.webp" alt="${esc(feature.nameZh)}" width="584" height="584">
@@ -140,11 +235,17 @@ ${specs.map((sp) => `            <div>
       `;
     },
 
+    'featurepreload': () => {
+      const img = feature?.images?.[0];
+      if (!img?.url) return null;
+      return renderPreload(img, PRESETS.product);
+    },
+
     'parts': () => '\n' + others.map((p) => {
       const img = p.images?.[0];
       const media = img
         ? `<div class="part-card-media">
-              <img src="${esc(imgUrl(img, 800))}" alt="${esc(img.alt || p.nameZh)}" loading="lazy"${dims(img)}>
+              ${responsiveImg({ asset: img, alt: img.alt || p.nameZh, preset: 'part' })}
             </div>`
         : `<div class="part-card-media is-placeholder">
               <img src="assets/duck-logo.webp" alt="" aria-hidden="true" loading="lazy" width="584" height="584">
@@ -289,10 +390,100 @@ function setAttr(tag, name, value) {
 const assetOf = (idx, img) => (img && img.asset && img.asset._ref ? idx.assets[img.asset._ref] : undefined);
 const imgSrc = (a, full) => `${a.url}?${full ? '' : `w=${IMG_MAX_W}&fit=max&`}auto=format`;
 
+function stripAttr(tag, name) {
+  return tag
+    .replace(new RegExp(`\\s${name}\\s*=\\s*"[^"]*"`, 'g'), '')
+    .replace(new RegExp(`\\s${name}(?=\\s|/?>)`, 'g'), '');
+}
+
+function presetForTag(tag, mode) {
+  if (mode && PRESETS[mode]) return mode;
+  if (/\bhero-duck\b/.test(tag)) return 'hero';
+  if (/\babout-hero-bg\b/.test(tag)) return 'banner';
+  if (/\bjourney-duckie\b/.test(tag)) return 'duckie';
+  if (/\bslide-bg\b/.test(tag)) return 'slide';
+  return 'content';
+}
+
+function applyResponsive(tag, asset, alt, preset) {
+  const widths = widthsFor(preset, asset.w);
+  const fb = fallbackWidth(widths, preset.fallback);
+  let out = setAttr(tag, 'src', cdnUrl(asset.url, fb));
+  out = setAttr(out, 'srcset', srcsetFor(asset.url, widths));
+  out = setAttr(out, 'sizes', preset.sizes);
+  out = setAttr(out, 'alt', alt || '');
+  if (asset.w) {
+    out = setAttr(out, 'width', String(asset.w));
+    out = setAttr(out, 'height', String(asset.h));
+  }
+  if (preset.priority) {
+    out = stripAttr(out, 'loading');
+    out = setAttr(out, 'fetchpriority', 'high');
+  } else {
+    out = stripAttr(out, 'fetchpriority');
+    out = setAttr(out, 'loading', 'lazy');
+  }
+  return out;
+}
+
 function imgAttrs(idx, img) {
   const a = assetOf(idx, img);
   if (!a) return 'src="" alt=""';
-  return `src="${esc(imgSrc(a))}" alt="${esc(img.alt || '')}"${a.w ? ` width="${a.w}" height="${a.h}"` : ''}`;
+  return responsiveImg({ asset: a, alt: img.alt || '', preset: 'content' })
+    .replace(/^<img\s*/, '')
+    .replace(/>$/, '');
+}
+
+const FONT_ALWAYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,;:!?\'"“”‘’()[]{}·•–—−/+@#%*×…°';
+
+function decodeEntities(s) {
+  return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function collectChars(html) {
+  const stripped = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  const text = decodeEntities(stripped);
+  const set = new Set(FONT_ALWAYS);
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp < 32 || /\s/u.test(ch)) continue;
+    set.add(ch);
+  }
+  return [...set].sort((a, b) => a.codePointAt(0) - b.codePointAt(0)).join('');
+}
+
+function fontStylesheet(href) {
+  const h = esc(href);
+  return `<link href="${h}" rel="stylesheet" media="print" onload="this.media='all'" fetchpriority="low">\n<noscript><link href="${h}" rel="stylesheet"></noscript>`;
+}
+
+function renderFontBlock(variant, html) {
+  const families = [
+    'family=Noto+Serif+SC:wght@400;500;600;700',
+    'family=Lora:ital,wght@0,400;0,500;0,600;1,400;1,600',
+  ];
+  if (variant === 'index') families.push('family=Montserrat:wght@500');
+  const text = encodeURIComponent(collectChars(html));
+  let main = `https://fonts.googleapis.com/css2?${families.join('&')}&display=swap&text=${text}`;
+  if (main.length > 7500) main = `https://fonts.googleapis.com/css2?${families.join('&')}&display=swap`;
+  const blocks = [
+    fontStylesheet('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&text=金宝山水鸭&display=swap'),
+    fontStylesheet(main),
+  ];
+  if (variant === 'index') {
+    blocks.push(fontStylesheet('https://fonts.googleapis.com/css2?family=Alkatra&text=0123456789&display=swap'));
+  }
+  return '\n' + blocks.join('\n') + '\n';
 }
 
 function ptSpans(b) {
@@ -341,13 +532,22 @@ function genericRenderers(d, LISTS, CUSTOM_PT) {
     // <title> cannot contain comments (browsers show them), so this marker wraps the whole tag
     title: ([key]) => { const v = val(key); return has(v) ? `<title>${esc(v)}</title>` : null; },
     attr: ([key, name], orig) => { const v = val(key); return has(v) ? setAttr(orig, name, String(v)) : null; },
-    img: ([key, full], orig) => {
+    img: ([key, mode], orig) => {
       const img = val(key); const a = assetOf(idx, img);
       if (!a) return null;
-      let tag = setAttr(orig, 'src', imgSrc(a, full === 'full'));
-      tag = setAttr(tag, 'alt', img.alt || '');
-      if (a.w) { tag = setAttr(tag, 'width', String(a.w)); tag = setAttr(tag, 'height', String(a.h)); }
-      return tag;
+      if (mode === 'full') {
+        let tag = setAttr(orig, 'src', imgSrc(a, true));
+        tag = setAttr(tag, 'alt', img.alt || '');
+        if (a.w) { tag = setAttr(tag, 'width', String(a.w)); tag = setAttr(tag, 'height', String(a.h)); }
+        return tag;
+      }
+      return applyResponsive(orig, a, img.alt || '', PRESETS[presetForTag(orig, mode)]);
+    },
+    imgpreload: ([key, presetName]) => {
+      const a = assetOf(idx, val(key));
+      if (!a) return null;
+      const name = PRESETS[presetName] ? presetName : 'banner';
+      return renderPreload(a, PRESETS[name]);
     },
     imgurl: ([key], orig) => { const a = assetOf(idx, val(key)); return a ? setAttr(orig, 'content', `${a.url}?w=1200&fit=max`) : null; },
     paras: ([key, cls]) => {
@@ -366,13 +566,27 @@ function genericRenderers(d, LISTS, CUSTOM_PT) {
         return inlineFmt(it[f]);
       })).join(cfg.sep) + cfg.trail;
     },
-    yt: ([key], orig) => { const id = youTubeId(val(key)); return id ? setAttr(orig, 'src', `https://www.youtube.com/embed/${id}`) : null; },
+    yt: ([key], orig) => {
+      const id = youTubeId(val(key));
+      if (!id) return null;
+      // No src until consent. Otherwise the iframe fetches YouTube before Termly can block it.
+      let tag = stripAttr(orig, 'src');
+      tag = setAttr(tag, 'data-src', `https://www.youtube.com/embed/${id}`);
+      return tag;
+    },
     video: ([key, posterKey], orig) => {
       let tag = orig;
       const f = val(key); const fa = f && f.asset && idx.assets[f.asset._ref];
-      if (fa) tag = setAttr(tag, 'src', fa.url);
+      // Keep the MP4 off the video element. main.js sets src on desktop only,
+      // so phones show the poster and do not download the file until a tap.
+      if (fa) {
+        tag = stripAttr(tag, 'src');
+        tag = stripAttr(tag, 'autoplay');
+        tag = setAttr(tag, 'data-video-src', fa.url);
+        tag = setAttr(tag, 'preload', 'none');
+      }
       const pa = assetOf(idx, val(posterKey));
-      if (pa) tag = setAttr(tag, 'poster', imgSrc(pa));
+      if (pa) tag = setAttr(tag, 'poster', cdnUrl(pa.url, Math.min(800, pa.w || 800)));
       return tag;
     },
     wa: ([key], orig) => { const v = val(key); return has(v) && s.whatsappNumber ? setAttr(orig, 'href', waLink(s.whatsappNumber, v)) : null; },
@@ -409,11 +623,18 @@ async function main() {
   for (const file of files) {
     const p = path.join(ROOT, file);
     const before = await readFile(p, 'utf8');
-    const after = before.replace(MARKER, (all, name, opts, inner) => {
+    let after = before.replace(MARKER, (all, name, opts, inner) => {
+      // Font subset needs the rewritten page text, so it runs in a second pass.
+      if (name === 'fonts') return all;
       if (!r[name]) throw new Error(`${file}: unknown marker cms:${name}`);
       const out = r[name](opts.trim().split(' '), inner);
       if (out === undefined || out === null || out === false) return all;
       return `<!-- cms:${name}${opts} -->${out}<!-- /cms:${name}${opts} -->`;
+    });
+    after = after.replace(MARKER, (all, name, opts) => {
+      if (name !== 'fonts') return all;
+      const variant = opts.trim().split(' ')[0] || 'page';
+      return `<!-- cms:fonts${opts} -->${renderFontBlock(variant, after)}<!-- /cms:fonts${opts} -->`;
     });
     if (after !== before) {
       await writeFile(p, after);
