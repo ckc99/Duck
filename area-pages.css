@@ -1,0 +1,242 @@
+/* Preview location pages. Scoped to body.area-page so the live pages are unchanged. */
+
+.area-page .about-hero-text h1{
+  font-size: clamp(1.15rem, 4.7vw, 2.45rem);
+  line-height: 1.4;
+}
+
+.area-h1-line{
+  display: block;
+}
+
+.area-page a.pill-btn,
+.area-page .area-wa-bar{
+  text-decoration: none;
+  color: var(--paper);
+}
+
+.area-page .about-story{
+  padding-top: clamp(2.2rem, 5vh, 3.4rem);
+  padding-bottom: clamp(.6rem, 2vh, 1.2rem);
+}
+
+.area-page .about-faq{
+  padding-top: clamp(2.2rem, 5vh, 3.4rem);
+}
+
+.area-lead{
+  font-size: 1.08rem;
+  line-height: 1.9;
+}
+
+.area-actions{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .8rem 1.2rem;
+  margin: .2rem 0 1.8rem;
+}
+
+.about-cta .area-actions{
+  justify-content: center;
+  margin-bottom: 0;
+}
+
+.area-tel{
+  font-family: 'Lora', serif;
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.area-page .about-hero .area-hero-actions{
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: .8rem 1.1rem;
+  margin-top: 1.3rem;
+}
+
+.area-page .about-hero .pill-btn{
+  background: var(--paper);
+  color: var(--navy);
+  border-color: var(--paper);
+}
+
+.area-page .about-hero .area-tel{
+  color: var(--paper);
+}
+
+mark.pending{
+  background: #ffe566;
+  color: inherit;
+  padding: .05em .25em;
+  border-radius: 3px;
+}
+
+.area-spec-wrap{
+  margin: .4rem 0 1rem;
+}
+
+.area-spec{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .95rem;
+}
+
+.area-spec th,
+.area-spec td{
+  text-align: left;
+  vertical-align: top;
+  padding: .85rem .75rem;
+  border-bottom: 1px solid var(--hairline);
+  line-height: 1.7;
+}
+
+.area-spec th{
+  font-family: 'Noto Serif SC', serif;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.area-spec td:first-child{
+  width: 24%;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.area-photo{
+  margin: 0 0 1rem;
+}
+
+.area-photo-slot{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 1.4rem;
+  border-radius: 32px;
+  border: 1.5px dashed var(--hairline);
+  background: #F9F6F0;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.area-photo figcaption{
+  margin-top: .8rem;
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+
+.area-quote{
+  margin: 0;
+  padding: 1.2rem 1.4rem;
+  background: #F9F6F0;
+  border-radius: 20px;
+}
+
+.area-quote p{
+  margin: 0 0 .7rem;
+}
+
+.area-quote p:last-child{
+  margin-bottom: 0;
+}
+
+.area-quote-by{
+  color: var(--ink-soft);
+}
+
+.area-related{
+  line-height: 2;
+  margin-bottom: 0;
+}
+
+.area-related-label{
+  display: block;
+  font-family: 'Noto Serif SC', serif;
+  font-weight: 600;
+  color: var(--navy);
+  margin-bottom: .2rem;
+}
+
+.area-related a{
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.area-wa-bar{
+  display: none;
+}
+
+@media (max-width: 860px){
+  .area-actions{ justify-content: center; }
+}
+
+@media (max-width: 720px){
+  .area-spec thead{
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .area-spec,
+  .area-spec tbody,
+  .area-spec tr,
+  .area-spec td{
+    display: block;
+    width: 100%;
+  }
+
+  .area-spec tr{
+    padding: .85rem 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .area-spec td{
+    border: 0;
+    padding: .15rem 0;
+  }
+
+  .area-spec td::before{
+    content: attr(data-label);
+    display: block;
+    font-weight: 600;
+    color: var(--navy);
+    font-size: .8rem;
+    letter-spacing: .03em;
+  }
+
+  .area-wa-bar{
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 7;
+    padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--hairline);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, .08);
+  }
+
+  .area-wa-bar .pill-btn{
+    width: 100%;
+  }
+
+  .area-page{
+    padding-bottom: 5rem;
+  }
+
+  .area-page .back-to-top{
+    bottom: 5.4rem;
+  }
+}
